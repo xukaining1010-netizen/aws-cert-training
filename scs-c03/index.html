@@ -382,6 +382,11 @@ body{-webkit-tap-highlight-color:transparent}
   #quizView .btn-primary{padding:13px 20px;font-size:15px}
   #quizView .quiz-header{margin-bottom:10px}
 }
+.recite-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:12px;padding:8px 10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px}
+.recite-lbl{font-size:12px;color:#0369a1}
+.recite-tab,.recite-chip{font-size:12px;padding:4px 10px;border:1px solid #7dd3fc;background:#fff;color:#0c4a6e;border-radius:999px;cursor:pointer}
+.recite-tab.on,.recite-chip.on{background:#0284c7;color:#fff;border-color:#0284c7}
+.recite-chips{display:flex;flex-wrap:wrap;gap:4px;width:100%;padding-top:4px}
 </style>
 <div id="quizView" style="display:none">
 <div class="qz-topbar"><button id="qzExitBtn" onclick="kbShowLearnHome()">← 返回学习目录</button><span id="qzTopTitle">题库刷题</span></div>
@@ -720,6 +725,7 @@ function renderDashboard() {
   }
   html += `</div>`;
   html += `<div class="action-btns">
+    <button class="btn-primary" onclick="startRecite()" style="background:#0ea5e9;color:#fff">🧠 背题模式</button>
     <button class="btn-primary" onclick="startContinue()">📝 继续练习</button>
     <button class="btn-primary" onclick="startWrongReview()" style="background:var(--wrong)">🔄 错题重练 (${s.recentWrong.length}题待复习)</button>
     <button class="btn-primary" onclick="startExam()" style="background:var(--correct);color:#fff">📋 模拟考核（${EXAM_COUNT}题/${EXAM_MIN}分钟/${EXAM_PASS}分及格）</button>` + (MOCK_QUESTIONS.length ? `
@@ -754,10 +760,11 @@ function renderQuiz() {
   const everWrong = prevAnswers.some(a=>!a.ok);
   const answered = quizState.answered || {};
   let userAns = answered[q.id];
-  const finished = quizState.submitted && quizState.submitted[q.id];
+  const isRecite = quizState.mode==='recite';
+  const finished = isRecite || (quizState.submitted && quizState.submitted[q.id]);
   const correct = finished && isAnswerCorrect(q, userAns);
 
-  let modeLabel = quizState.mode==='exam'?'📋 模拟考核':quizState.mode==='wrong'?'❌ 错题重练':quizState.mode==='domain'?'📖 章节练习':quizState.mode==='single'?'📝 单题练习':'📝 顺序练习';
+  let modeLabel = isRecite?'🧠 背题模式':quizState.mode==='exam'?'📋 模拟考核':quizState.mode==='wrong'?'❌ 错题重练':quizState.mode==='domain'?'📖 章节练习':quizState.mode==='single'?'📝 单题练习':'📝 顺序练习';
 
   let html = `<div class="quiz-header">
     <button class="back-btn" onclick="exitQuiz()">←</button>
@@ -765,6 +772,7 @@ function renderQuiz() {
     ${quizState.mode==='exam'?`<span class="timer" id="quizTimer"></span>`:''}
     <span class="quiz-progress">${quizState.currentIdx+1}/${quizState.questions.length}</span>
   </div>`;
+  if(isRecite) html += reciteBarHTML();
   html += `<div class="quiz-meta">
     <span class="domain-tag">Domain ${q.d}</span>
     <span>${DOMAIN_NAMES[q.d]}</span>
@@ -795,8 +803,8 @@ function renderQuiz() {
   }
 
   if(finished) {
-    const badge = correct ? '✅ 回答正确!' : '❌ 回答错误';
-    const cls = correct ? 'correct' : 'wrong';
+    const badge = isRecite ? '📖 背题 · 先看答案' : (correct ? '✅ 回答正确!' : '❌ 回答错误');
+    const cls = isRecite ? 'correct' : (correct ? 'correct' : 'wrong');
     const gItems = getGlossaryForQuestion(q);
     let gHtml = '';
     if(gItems.length) {
@@ -1039,7 +1047,7 @@ function jumpToQuestion(idx) {
 function exitQuiz() {
   // 考核中途退出必须停表：否则过期计时器归零时会把之后的练习页改写成「考核成绩单」
   if(quizState && quizState.mode==='exam') stopExamTimer();
-  if(quizState && quizState.mode!=='exam') {
+  if(quizState && quizState.mode!=='exam' && quizState.mode!=='recite') {
     setProgress({mode:quizState.mode,domain:quizState.domain||null,idx:quizState.currentIdx,time:Date.now()});
   }
   quizState = null;
@@ -1085,6 +1093,43 @@ function startSingle(id) {
   if(!q) return;
   const _sr=generateShuffledOptions([q]);
   quizState = {mode:'single',domain:null,questions:[q],currentIdx:0,answered:{},submitted:{},shuffledOptions:_sr.opts,shuffledAnswers:_sr.newAnswers};
+  navigate('quiz');
+}
+// ===== 背题模式（独立入口：直接显示正确答案+解析，不做点选；队列只用练习池 QUESTIONS，模考池已剔除）=====
+function reciteBarHTML(){
+  const g=quizState.reciteGroup||'seq';
+  const tabs=[['seq','顺序'],['domain','章节'],['type','题型'],['random','随机']];
+  let h='<div class="recite-bar"><span class="recite-lbl">背题分组：</span>';
+  tabs.forEach(([k,n])=>{ h+=`<button class="recite-tab ${g===k?'on':''}" onclick="switchReciteGroup('${k}')">${n}</button>`; });
+  if(g==='domain'){
+    h+='<div class="recite-chips">';
+    DOMAIN_KEYS.forEach(d=>{ h+=`<button class="recite-chip ${String(quizState.reciteSel)===String(d)?'on':''}" onclick="startRecite('domain',${d})">D${d}</button>`; });
+    h+='</div>';
+  }
+  if(g==='type'){
+    h+='<div class="recite-chips">';
+    [['single','单选'],['multiple','多选'],['ordering','排序'],['matching','匹配']].forEach(([t,n])=>{ h+=`<button class="recite-chip ${quizState.reciteSel===t?'on':''}" onclick="startRecite('type','${t}')">${n}</button>`; });
+    h+='</div>';
+  }
+  h+='</div>';
+  return h;
+}
+function switchReciteGroup(g){
+  if(g==='seq'||g==='random'){ startRecite(g); }
+  else if(quizState){ quizState.reciteGroup=g; quizState.reciteSel=null; renderQuiz(); }
+}
+function startRecite(group, sel){
+  const pool = QUESTIONS.filter(q=>q.t!=='hot');
+  let qs = [...pool];
+  const g = group||'seq';
+  if(g==='domain' && sel!==undefined && sel!==null) qs = qs.filter(q=>String(q.d)===String(sel));
+  if(g==='type' && sel) qs = qs.filter(q=>q.t===sel);
+  if(g==='random') qs = shuffle(qs);
+  if(!qs.length){ alert('该分组暂无可背题目'); return; }
+  const _sr=generateShuffledOptions(qs);
+  quizState = {mode:'recite',reciteGroup:g,reciteSel:(sel===undefined?null:sel),
+    domain:(g==='domain'?sel:null),questions:qs,currentIdx:0,
+    answered:{},submitted:{},shuffledOptions:_sr.opts,shuffledAnswers:_sr.newAnswers};
   navigate('quiz');
 }
 function startExam() {
